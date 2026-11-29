@@ -1,0 +1,18 @@
+workload:
+  enabled: false
+global:
+  certManagementMode: auto
+networking:
+  enabled: true
+  kthenaRouter:
+    replicas: 1
+    strategy: {type: Recreate}
+    image:
+      repository: kb-kthena-router
+      pullPolicy: IfNotPresent
+    resource:
+      requests: {cpu: "2", memory: 2Gi}
+      limits: {cpu: "2", memory: 2Gi}
+    webhook: {enabled: false}
+    service: {type: ClusterIP}
+    fairness: {enabled: false}

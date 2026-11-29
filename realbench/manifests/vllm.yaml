@@ -1,0 +1,99 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: kb-vllm
+spec:
+  replicas: 2
+  serviceName: kb-vllm
+  podManagementPolicy: Parallel
+  selector: {matchLabels: {app: kb-vllm}}
+  template:
+    metadata:
+      labels: {app: kb-vllm, kb-block-size: "16"}
+    spec:
+      automountServiceAccountToken: false
+      volumes:
+        - name: kb-hf
+          hostPath: {path: /var/local/kb-hf, type: Directory}
+        - name: kb-shm
+          emptyDir: {medium: Memory, sizeLimit: 4Gi}
+      containers:
+        - name: kb-vllm
+          image: vllm/vllm-openai-cpu:v0.34.0-x86_64
+          imagePullPolicy: IfNotPresent
+          command: [/bin/bash, -ec]
+          args:
+            - |
+              ordinal=${HOSTNAME##*-}
+              case "$ordinal" in 0|1|2|3) ;; *) echo "Unexpected pod name $HOSTNAME" >&2; exit 1 ;; esac
+              first=$((16 * ordinal))
+              export VLLM_CPU_OMP_THREADS_BIND="$first-$((first + 15))"
+              export HF_HUB_CACHE=/kb-hf
+              if [[ -d /kb-hf/hub/models--Qwen--Qwen3-0.6B ]]; then export HF_HUB_CACHE=/kb-hf/hub; fi
+              echo "Starting $HOSTNAME on CPUs $VLLM_CPU_OMP_THREADS_BIND with $KB_BLOCK_SIZE-token blocks"
+              exec vllm serve "$@"
+            - kb-vllm
+            - Qwen/Qwen3-0.6B
+            - --host=0.0.0.0
+            - --port=8000
+            - --served-model-name=bench
+            - --dtype=float32
+            - --block-size=$(KB_BLOCK_SIZE)
+            - --max-model-len=4096
+            - --enable-prefix-caching
+            - --enable-prompt-tokens-details
+            - --kv-events-config
+            - '{"enable_kv_cache_events":true,"publisher":"zmq","endpoint":"tcp://*:5557","topic":""}'
+          env:
+            - {name: KB_BLOCK_SIZE, valueFrom: {fieldRef: {fieldPath: "metadata.labels['kb-block-size']"}}}
+            - {name: VLLM_CPU_KVCACHE_SPACE, value: "4"}
+            - {name: VLLM_SERVER_DEV_MODE, value: "1"}
+            - {name: HF_HUB_OFFLINE, value: "1"}
+            - {name: VLLM_NO_USAGE_STATS, value: "1"}
+          securityContext:
+            capabilities: {add: [SYS_NICE]}
+            seccompProfile: {type: Unconfined}
+          volumeMounts:
+            - {name: kb-hf, mountPath: /kb-hf, readOnly: true}
+            - {name: kb-shm, mountPath: /dev/shm}
+          ports: [{name: http, containerPort: 8000}]
+          resources:
+            requests: {cpu: "16", memory: 16Gi}
+            limits: {cpu: "16", memory: 16Gi}
+          startupProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 10
+            timeoutSeconds: 5
+            failureThreshold: 90
+          readinessProbe:
+            httpGet: {path: /health, port: http}
+            periodSeconds: 5
+            timeoutSeconds: 5
+        - name: kb-runtime
+          image: ghcr.io/volcano-sh/runtime:v1.1.0
+          imagePullPolicy: IfNotPresent
+          args:
+            - --engine=vllm
+            - --engine-base-url=http://localhost:8000
+            - --engine-metrics-path=/metrics
+            - --pod=$(POD_NAME).$(POD_NAMESPACE)
+            - --model=bench
+          env:
+            - {name: POD_NAME, valueFrom: {fieldRef: {fieldPath: metadata.name}}}
+            - {name: POD_NAMESPACE, valueFrom: {fieldRef: {fieldPath: metadata.namespace}}}
+            - {name: REDIS_HOST, value: kb-redis}
+            - {name: REDIS_PORT, value: "6379"}
+            - {name: KV_EVENT_SYNC_MODE, value: redis}
+            - {name: VLLM_ZMQ_ENDPOINT, value: "tcp://localhost:5557"}
+            - {name: VLLM_ZMQ_TOPIC_FILTER, value: ""}
+          ports: [{name: runtime, containerPort: 9000}]
+          resources:
+            requests: {cpu: 250m, memory: 512Mi}
+            limits: {cpu: 250m, memory: 512Mi}
+          startupProbe:
+            httpGet: {path: /health, port: runtime}
+            periodSeconds: 10
+            failureThreshold: 90
+          readinessProbe:
+            httpGet: {path: /health, port: runtime}
+            periodSeconds: 5

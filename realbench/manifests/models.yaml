@@ -1,0 +1,19 @@
+apiVersion: networking.serving.volcano.sh/v1alpha1
+kind: ModelServer
+metadata:
+  name: kb-bench
+spec:
+  model: bench
+  inferenceEngine: vLLM
+  workloadSelector: {matchLabels: {app: kb-vllm}}
+  workloadPort: {port: 8000, protocol: http}
+---
+apiVersion: networking.serving.volcano.sh/v1alpha1
+kind: ModelRoute
+metadata:
+  name: kb-bench
+spec:
+  modelName: bench
+  rules:
+    - name: kb-serve
+      targetModels: [{modelServerName: kb-bench, weight: 100}]

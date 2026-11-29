@@ -1,0 +1,14 @@
+# The prefix-cache arm from .ref/bench/install.sh, where it is inline.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: kthena-router-config
+data:
+  routerConfiguration: |
+    scheduler:
+      pluginConfig:
+        - name: prefix-cache
+          args: {blockSizeToHash: 64, maxBlocksToMatch: 128, maxHashCacheSize: 50000, topKMatches: 5}
+      plugins:
+        Filter: {enabled: []}
+        Score: {enabled: [{name: prefix-cache, weight: 1}]}

@@ -1,0 +1,41 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  # The chart reads this name in the router's environment.
+  name: redis-config
+data:
+  REDIS_HOST: kb-redis
+  REDIS_PORT: "6379"
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: kb-redis
+spec:
+  selector: {app: kb-redis}
+  ports: [{name: redis, port: 6379, targetPort: 6379}]
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: kb-redis
+spec:
+  replicas: 1
+  strategy: {type: Recreate}
+  selector: {matchLabels: {app: kb-redis}}
+  template:
+    metadata:
+      labels: {app: kb-redis}
+    spec:
+      containers:
+        - name: kb-redis
+          image: redis:7.4.2-alpine
+          imagePullPolicy: IfNotPresent
+          args: [redis-server, --save, "", --appendonly, "no"]
+          ports: [{name: redis, containerPort: 6379}]
+          resources:
+            requests: {cpu: 500m, memory: 256Mi}
+            limits: {cpu: 500m, memory: 256Mi}
+          readinessProbe:
+            exec: {command: [redis-cli, ping]}
+            periodSeconds: 2
